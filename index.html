@@ -247,7 +247,7 @@ const IDB=(()=>{let p=null;
   const live=async f=>{for(let n=0;;n++){try{return await f(await open())}catch(e){if(n>=3||!gone(e))throw e;drop();await new Promise(r=>setTimeout(r,200*n))}}};
   const tx=(s,m,f)=>live(d=>new Promise((res,rej)=>{const t=d.transaction(s,m);let out;const rq=f(t.objectStore(s));if(rq)rq.onsuccess=()=>{out=rq.result};t.oncomplete=()=>res(out);t.onerror=t.onabort=()=>rej(t.error||new Error('idb'))}));
   const media=s=>s==='photos'||s==='pend';
-  const unpack=async v=>{if(v&&v.ab)return new Blob([v.ab],{type:v.type});if(v instanceof Blob){try{return new Blob([await v.arrayBuffer()],{type:v.type})}catch{}}return v};
+  const unpack=async v=>v&&v.ab?new Blob([v.ab],{type:v.type}):v;
   const put=(s,v,k)=>tx(s,'readwrite',st=>k===undefined?st.put(v):st.put(v,k));
   return{get:(s,k)=>{const r=tx(s,'readonly',st=>st.get(k));return media(s)?r.then(unpack):r},
     put:(s,v,k)=>media(s)&&v instanceof Blob?v.arrayBuffer().then(ab=>put(s,{ab,type:v.type},k)):put(s,v,k),del:(s,k)=>tx(s,'readwrite',st=>st.delete(k)),
@@ -271,10 +271,28 @@ function saveLocal(){if(!localOK)return;clearTimeout(svT);svT=setTimeout(async()
     await IDB.put('kv',srvColors,'colors');syncedAt=localNow();await IDB.put('kv',syncedAt,'syncedAt');localErr=''}
   catch(err){localErr='이 폰에 저장하지 못했어: '+(err&&err.name||err)}
   if(screen==='bk')render()},800)}
+let nKeys=0;
+const saveGood=async()=>{try{await IDB.put('kv',[...have],'good')}catch(e){note('good '+(e&&e.message||e))}};
+// 진단 기록: 앱이 꺼져도 남도록 localStorage에 적고, 다음에 열 때 내 드라이브의 '글-0000.json'에 올린다
+function note(m){try{const a=JSON.parse(localStorage.getItem('tdlog')||'[]');a.push(new Date().toISOString().slice(11,19)+' '+String(m).slice(0,240));localStorage.setItem('tdlog',JSON.stringify(a.slice(-80)))}catch{}}
+addEventListener('error',e=>note('err '+e.message+' @'+e.lineno));
+addEventListener('unhandledrejection',e=>note('rej '+(e.reason&&(e.reason.name+' '+e.reason.message)||e.reason)));
+addEventListener('pagehide',()=>note('hide'));
+let diagT=0;
+function diagSoon(ms=3000){clearTimeout(diagT);diagT=setTimeout(diagSend,ms)}
+async function diagSend(){
+  if(!AU||navigator.onLine===false)return;
+  try{
+    const sample=[];for(const k of (await IDB.keys('photos')).slice(0,3)){try{const v=await IDB.get('photos',k);sample.push(v instanceof Blob?`${have.has(k)?'bytes':'old'} ${v.size} ${v.type}`:typeof v)}catch(e){sample.push('err '+(e&&e.name)+' '+(e&&e.message))}}
+    let log=[];try{log=JSON.parse(localStorage.getItem('tdlog')||'[]')}catch{}
+    const diag={ver:'v9',ua:navigator.userAgent,standalone:!!navigator.standalone,posts:all.length,refs:photoIds().size,keys:nKeys,good:have.size,persisted,usage:usage&&usage.usage,quota:usage&&usage.quota,sample,log};
+    await auPost({op:'text',name:'글-0000.json',count:0,data:JSON.stringify({app:'태그 일기장',entries:[],diag},null,1)});
+  }catch(e){note('diag '+(e&&e.message||e))}
+}
 async function loadLocal(){
   try{const ms=await IDB.entries('months');for(const [k,v] of ms){srv.set(k,v);sig.set(k,JSON.stringify(v))}
     srvColors=(await IDB.get('kv','colors'))||{};syncedAt=(await IDB.get('kv','syncedAt'))||'';lmap=(await IDB.get('kv','lmap'))||{};
-    outbox=(await IDB.all('out'))||[];outbox.sort((a,b)=>a.k-b.k);have=new Set(await IDB.keys('photos'));localOK=true}
+    outbox=(await IDB.all('out'))||[];outbox.sort((a,b)=>a.k-b.k);const keys=await IDB.keys('photos'),good=new Set((await IDB.get('kv','good'))||[]);nKeys=keys.length;have=new Set(keys.filter(k=>good.has(k)));localOK=true}
   catch(err){localOK=false;localErr='이 브라우저는 폰 사본을 둘 수 없어: '+(err&&err.name||err)}
 }
 async function enqueue(o){
@@ -398,8 +416,9 @@ async function importMedia(files){
   const key=new Map();for(const e of all)for(const id of [...(e.photos||[]),...(e.videos||[])])key.set(String(id).replace(/[^\w-]/g,''),id);
   try{for(const f of files){i++;const m=f.name.match(/^\d{4}-\d{2}-\d{2}_([\w-]+?)(?: ?\(\d+\))?\.(jpg|jpeg|mp4|mov)$/i),id=m&&key.get(m[1]);
       if(id){const st=String(id).startsWith('L:')?'pend':'photos';await IDB.put(st,new Blob([await f.arrayBuffer()],{type:f.type||'image/jpeg'}),id);if(st==='photos')have.add(id);n++}
+      if(i%50===0)await saveGood()
       if(i%25===0){bkMsg=`사진 옮기는 중… ${i}/${files.length}`;render();await sleep(0)}}
-    bkMsg=`사진·영상 ${n.toLocaleString()}개를 가져왔어.`+(n<files.length?` 짝이 되는 글이 없는 ${files.length-n}개는 건너뛰었어. 글 파일부터 가져와 줘.`:'')}
+    await saveGood();bkMsg=`사진·영상 ${n.toLocaleString()}개를 가져왔어.`+(n<files.length?` 짝이 되는 글이 없는 ${files.length-n}개는 건너뛰었어. 글 파일부터 가져와 줘.`:'')}
   catch(err){bkMsg='가져오지 못했어: '+(err&&err.message||err)}
   finally{bkBusy=false;render()}
 }
@@ -423,15 +442,16 @@ async function importFile(file){
       const ph=zip.files.filter(f=>f.name.startsWith('photos/'));let i=0;
       for(const f of ph){i++;const m=f.name.match(/^photos\/[^_]*_(.+)\.[a-z0-9]+$/i);const id=m&&key.get(m[1]);
         if(id){const st=String(id).startsWith('L:')?'pend':'photos';
-          try{const b=await zip.get(f),bytes=await b.arrayBuffer();await IDB.put(st,new Blob([bytes],{type:'image/jpeg'}),id);if(st==='photos')have.add(id);urls.delete(id);pics++}
+          try{const b=await zip.get(f),bytes=await b.arrayBuffer();await IDB.put(st,new Blob([bytes],{type:'image/jpeg'}),id);if(st==='photos'){have.add(id);if(have.size%50===0)await saveGood()}urls.delete(id);pics++}
           catch(err){if(err&&err.name==='QuotaExceededError')throw err;pbad++;pwhy=((err&&err.name||'')+' '+(err&&err.message||err)).trim()}}
         if(i%25===0){bkMsg=`사진 옮기는 중… ${i}/${ph.length}`;render();await sleep(0)}}}
+    await saveGood();note('import '+pics+' photos, bad '+pbad+' '+pwhy);
     if(pics&&AU){AU.bad=[];await auSave()}
     step='글 저장';srv=regroup([...byId.values()]);srvColors={...((data&&data.tags)||{}),...srvColors};
     overlay();saveLocal();ready=true;autoSoon();
     bkMsg=`가져왔어 · 새 글 ${added.toLocaleString()}편, 보탠 글 ${merged.toLocaleString()}편, 사진 ${pics.toLocaleString()}장.`+(pbad?` ${pbad}장은 담지 못했어 (${pwhy}).`:'');
-  }catch(err){bkMsg=`가져오지 못했어: ${step} · ${err&&err.name||''} ${err&&err.message||err} · ${file.name} ${fmtMB(file.size)}`}
-  finally{bkBusy=false;render()}
+  }catch(err){note('import fail '+step+' '+(err&&err.name)+' '+(err&&err.message));await saveGood();bkMsg=`가져오지 못했어: ${step} · ${err&&err.name||''} ${err&&err.message||err} · ${file.name} ${fmtMB(file.size)}`}
+  finally{bkBusy=false;render();diagSoon()}
 }
 let lastBk='';
 async function markBk(){lastBk=localNow();try{await IDB.put('kv',lastBk,'lastBk')}catch{}}
@@ -478,7 +498,7 @@ const auSave=async()=>{try{await IDB.put('kv',AU,'auto')}catch{}};
 const auKey=id=>String(id).replace(/[^\w-]/g,'');
 function auHash(s){let h=2166136261;for(let i=0;i<s.length;i++)h=Math.imul(h^s.charCodeAt(i),16777619);return (h>>>0).toString(36)+'.'+s.length}
 function auMedia(){const when=new Map();for(let i=all.length-1;i>=0;i--){const e=all[i];for(const id of [...(e.photos||[]),...(e.videos||[])])if(!when.has(id))when.set(id,{d:e.d.slice(0,10),v:(e.videos||[]).includes(id)})}return [...when]}
-function auLeft(){const done=new Set(AU.media),skip=new Set([...AU.skip,...(AU.bad||[])]);return auMedia().filter(([id])=>!done.has(id)&&!skip.has(id))}
+function auLeft(){const done=new Set(AU.media),skip=new Set([...AU.skip,...(AU.bad||[])]);return auMedia().filter(([id])=>!done.has(id)&&!skip.has(id)&&(String(id).startsWith('L:')||have.has(id)))}
 async function auPost(body){
   const r=await fetch(AU.url,{method:'POST',body:JSON.stringify({key:AU.key,...body}),signal:AbortSignal.timeout?AbortSignal.timeout(180000):undefined});
   const j=await r.json();if(!j.ok)throw new Error(j.error==='key'?'연결 코드가 맞지 않아':j.error||'창구가 받지 않았어');return j}
@@ -565,13 +585,13 @@ function auSection(){
 }
 let ckMsg='';
 async function checkPhotos(){
-  const ids=[...photoIds()];if(!ids.length){ckMsg='사진이 없어.';render();return}
+  const ids=[...photoIds()].filter(id=>have.has(id));if(!ids.length){ckMsg='이 판에서 새로 가져온 사진이 아직 없어. 아래에서 사진 zip을 가져와 줘.';note('check none');render();diagSoon();return}
   const step=Math.max(1,Math.floor(ids.length/10)),pick=ids.filter((_,i)=>i%step===0).slice(0,10);let ok=0,bad=0,why='';
   for(let i=0;i<pick.length;i++){ckMsg=`읽어 보는 중… ${i+1}/${pick.length}`+(bad?` (못 읽음 ${bad})`:'');render();await sleep(30);
     try{const x=await IDB.get('photos',pick[i]);if(!x)throw new Error('파일이 없어');const n=(await x.arrayBuffer()).byteLength;if(!n)throw new Error('빈 파일');
       const u=URL.createObjectURL(x);try{await new Promise((res,rej)=>{const im=new Image();im.onload=res;im.onerror=()=>rej(new Error('그림으로 안 열려'));im.src=u})}finally{URL.revokeObjectURL(u)}ok++}
     catch(e){bad++;why=(e&&e.name||'')+' '+(e&&e.message||e)}}
-  ckMsg=bad?`${pick.length}장 가운데 ${bad}장을 읽지 못했어 (${why.trim()}). 받아 둔 사진 zip을 다시 가져와 줘.`:`${pick.length}장 모두 잘 열려.`;render();
+  ckMsg=bad?`${pick.length}장 가운데 ${bad}장을 읽지 못했어 (${why.trim()}). 받아 둔 사진 zip을 다시 가져와 줘.`:`${pick.length}장 모두 잘 열려.`;note('check '+ckMsg);render();diagSoon();
 }
 let screen='home',tag='',q='',day='',top=0,shown=PAGE,showSearch=false,cur=null,draft=null,pane='';
 
@@ -608,6 +628,7 @@ function renderBk(s){
      (localOK?`<p>글 ${all.length.toLocaleString()}편 · 사진 ${got.toLocaleString()} / ${pids.size.toLocaleString()}장이 이 폰에 있어. 기록은 모두 이 폰 안에만 있고, 인터넷이 없어도 그대로 돌아.</p>`+
        `<p>${persisted?'이 폰이 저장 공간을 비울 때도 지우지 말라고 표시해 뒀어.':'폰 저장 공간이 모자라면 지워질 수 있으니 백업을 꼭 챙겨 줘.'}${usage&&usage.usage?` 쓰는 공간 ${fmtMB(usage.usage)}.`:''}</p>`
        :`<p class="bad">${esc(localErr||'이 브라우저는 폰 사본을 둘 수 없어.')}</p>`)+
+     (localOK&&pids.size>got?`<p class="bad">사진 ${(pids.size-got).toLocaleString()}장은 이 폰에서 읽을 수 없어. 아래 '백업 파일 가져오기'로 사진 zip을 다시 넣어 줘. 하나 넣고, 앱을 완전히 닫았다가 다시 열어서 보이는지부터 확인해.</p>`:'')+
      `<div class="prow"><button class="pb" id="ckB">사진 열 장 읽어 보기</button></div>`+(ckMsg?`<p>${esc(ckMsg)}</p>`:'')+
      (dl.err?`<p class="bad">${esc(dl.err)}</p>`:'')+(localErr&&localOK?`<p class="bad">${esc(localErr)}</p>`:'')+`</section>`+
    auSection()+
@@ -668,7 +689,7 @@ function renderMain(){
 function srchBox(ph){return `<div class="srch"><input id="q" type="search" placeholder="${ph}" value="${esc(q)}" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></div>`}
 // keep a live search box in place; only the results under it are redrawn
 function put(s,box,body){const qi=$('q'),r=$('res');if(box&&qi&&r&&s.contains(qi)&&r.dataset.scr===screen){r.innerHTML=body;return}s.innerHTML=box?box+`<div id="res" data-scr="${screen}">${body}</div>`:body}
-function go(to){screen=to;shown=PAGE;top=0;if(to==='home'){tag='';q='';showSearch=false;day=''}else if(to!=='tl')day='';$('nowB').hidden=true;window.scrollTo(0,0);render()}
+function go(to){note('go '+to);if(to==='gal')diagSoon(5000);screen=to;shown=PAGE;top=0;if(to==='home'){tag='';q='';showSearch=false;day=''}else if(to!=='tl')day='';$('nowB').hidden=true;window.scrollTo(0,0);render()}
 
 const size=o=>new Blob([JSON.stringify(o)]).size;
 const newId=()=>'e'+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
@@ -941,7 +962,9 @@ setInterval(()=>{if(outbox.length&&!flushing)flush()},30000);
 addEventListener('online',()=>autoSoon(3000));
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')autoSoon(3000)});
 (async()=>{
+  note('start v9');
   await loadLocal();
+  note('loaded posts-docs '+srv.size+' keys '+nKeys+' good '+have.size);
   let localSoon=null;
   // 폰 사본이 있으면 서버 답을 1.5초 기다렸다가, 오지 않으면 사본으로 먼저 그린다.
   if(srv.size||outbox.length){overlay();localSoon=setTimeout(()=>{if(!ready){ready=true;render()}},1500)}
@@ -952,7 +975,7 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
   db=LOCALDB;srvLive=true;dbTried=true;
   clearTimeout(localSoon);overlay();ready=true;render();updNet();
   if(outbox.length)flush();
-  auResume();
+  auResume();diagSoon(2000);
 })();
 }
 </script>
