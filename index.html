@@ -467,7 +467,7 @@ const auSave=async()=>{try{await IDB.put('kv',AU,'auto')}catch{}};
 const auKey=id=>String(id).replace(/[^\w-]/g,'');
 function auHash(s){let h=2166136261;for(let i=0;i<s.length;i++)h=Math.imul(h^s.charCodeAt(i),16777619);return (h>>>0).toString(36)+'.'+s.length}
 function auMedia(){const when=new Map();for(let i=all.length-1;i>=0;i--){const e=all[i];for(const id of [...(e.photos||[]),...(e.videos||[])])if(!when.has(id))when.set(id,{d:e.d.slice(0,10),v:(e.videos||[]).includes(id)})}return [...when]}
-function auLeft(){const done=new Set(AU.media),skip=new Set(AU.skip);return auMedia().filter(([id])=>!done.has(id)&&!skip.has(id))}
+function auLeft(){const done=new Set(AU.media),skip=new Set([...AU.skip,...(AU.bad||[])]);return auMedia().filter(([id])=>!done.has(id)&&!skip.has(id))}
 async function auPost(body){
   const r=await fetch(AU.url,{method:'POST',body:JSON.stringify({key:AU.key,...body}),signal:AbortSignal.timeout?AbortSignal.timeout(180000):undefined});
   const j=await r.json();if(!j.ok)throw new Error(j.error==='key'?'연결 코드가 맞지 않아':j.error||'창구가 받지 않았어');return j}
@@ -475,47 +475,70 @@ const b64=b=>new Promise((res,rej)=>{const f=new FileReader();f.onload=()=>res(S
 function auRefresh(){const el=$('auSt');if(el)el.textContent=auLine()}
 function auLine(){if(!AU)return '';const n=ready?auLeft().length:0;
   return auMsg||(AU.last?`마지막으로 올린 때 ${AU.last.replace('T',' ')}.`:'아직 올린 적이 없어.')+(n?` 남은 사진·영상 ${n.toLocaleString()}개.`:'')+(AU.big?` 너무 커서 못 올린 영상 ${AU.big}개.`:'')}
-async function autoRun(){
+// 글은 알아서 올린다. 사진·영상은 단추를 눌렀을 때만, 조금씩 올리고 앱을 새로 열어 메모리를 비운 뒤 이어 간다.
+const AU_BATCH=60;
+async function autoRun(media){
+  media=media===true;
   if(!AU||!ready||!all.length||navigator.onLine===false)return;
-  if(auRun){auAgain=true;return}auRun=true;
+  if(auRun){if(!media)auAgain=true;return}auRun=true;
+  let again=false;
   try{
     auMsg='';
     const years=new Map();for(let i=all.length-1;i>=0;i--){const e=all[i],y=e.d.slice(0,4);if(!years.has(y))years.set(y,[]);years.get(y).push(clean(e))}
     let sent=0;
     for(const [y,es] of years){
-      const body=JSON.stringify({entries:es,tags:colors}),h=auHash(body);if(AU.years[y]===h)continue;
+      const h=auHash(JSON.stringify({entries:es,tags:colors}));if(AU.years[y]===h)continue;
       auMsg=`${y}년 글 올리는 중…`;auRefresh();
       await auPost({op:'text',name:`글-${y}.json`,count:es.length,data:JSON.stringify({app:'태그 일기장',exportedAt:new Date().toISOString(),count:es.length,tags:colors,entries:es})});
       AU.years[y]=h;sent++;await auSave()}
     if(!sent)await auPost({op:'ping'});
     AU.last=localNow();await auSave();await markBk();
-    const left=auLeft();let i=0,miss=0,why='',wl=null;AU.big=0;
-    if(left.length)try{wl=await navigator.wakeLock?.request('screen')}catch{}
-    try{
-    for(const [id,m] of left){i++;if(!AU)return;
-      auMsg=`사진·영상 올리는 중… ${i.toLocaleString()} / ${left.length.toLocaleString()}`+(miss?` (못 읽은 것 ${miss}개)`:'');auRefresh();
-      let x=null,data='',type='';
-      try{x=await IDB.get(String(id).startsWith('L:')?'pend':'photos',id);
-        if(!x)throw new Error('이 폰에 파일이 없어');
-        if(x.size>30e6){AU.big++;continue}
-        type=x.type||(m.v?'video/mp4':'image/jpeg');data=await auRead(x);
-        if(!data)throw new Error('빈 파일이야')}
-      catch(err){miss++;why=auWhy(err);if(miss>=20&&miss===i)throw new Error('사진을 읽지 못해 · '+why);continue}
-      const ext=m.v?(/quicktime/.test(type)?'mov':'mp4'):'jpg',body={op:'media',name:`${m.d}_${auKey(id)}.${ext}`,type,data};
-      try{try{await auPost(body)}catch{await sleep(3000);await auPost(body)}}
-      catch(err){throw new Error(`${i}번째를 보내다 막혔어 (${Math.round(x.size/1024)}KB) · ${auWhy(err)}`)}
-      AU.media.push(id);await auSave()}
-    }finally{try{await wl?.release()}catch{}}
-    auMsg=miss?`${miss.toLocaleString()}개는 읽지 못해 못 올렸어 · ${why}`:'';
-  }catch(err){auMsg='올리지 못했어: '+auWhy(err)+' · 앱을 다시 열면 또 해 볼게.'}
+    auMsg='';
+    if(media)again=await auSendMedia();
+  }catch(err){auMsg='올리지 못했어: '+auWhy(err)}
   finally{auRun=false;auRefresh();if(screen==='home'&&ready)render();if(auAgain){auAgain=false;autoSoon()}}
+  if(again)location.reload();
+}
+async function auSendMedia(){
+  const left=auLeft();if(!left.length){AU.cont=false;AU.busy=false;await auSave();return false}
+  const size=AU.batch||AU_BATCH,part=left.slice(0,size);
+  let miss=0,why='',wl=null,i=0;
+  AU.busy=true;AU.cont=false;await auSave();
+  try{wl=await navigator.wakeLock?.request('screen')}catch{}
+  try{
+    for(const [id,m] of part){i++;if(!AU)return false;
+      auMsg=`사진·영상 올리는 중… 남은 ${(left.length-i+1).toLocaleString()}개`+(miss?` (못 읽은 것 ${miss}개)`:'')+'. 화면을 켜 둬.';auRefresh();
+      let body=null,kb=0;
+      try{const x=await IDB.get(String(id).startsWith('L:')?'pend':'photos',id);
+        if(!x)throw new Error('이 폰에 파일이 없어');
+        if(x.size>30e6)throw new Error('영상이 너무 커');
+        const type=x.type||(m.v?'video/mp4':'image/jpeg'),data=await auRead(x);
+        if(!data)throw new Error('빈 파일이야');
+        kb=Math.round(x.size/1024);body={op:'media',name:`${m.d}_${auKey(id)}.${m.v?(/quicktime/.test(type)?'mov':'mp4'):'jpg'}`,type,data}}
+      catch(err){miss++;why=auWhy(err);AU.bad=[...(AU.bad||[]),id];await auSave();continue}
+      try{try{await auPost(body)}catch{await sleep(3000);await auPost(body)}}
+      catch(err){throw new Error(`사진을 보내다 막혔어 (${kb}KB) · ${auWhy(err)}`)}
+      body=null;AU.media.push(id);await auSave();await sleep(120)}
+  }catch(err){AU&&(AU.busy=false,await auSave());throw err}
+  finally{try{await wl?.release()}catch{}}
+  const more=auLeft().length>0;
+  AU.busy=false;AU.cont=more;await auSave();
+  auMsg=miss?`${miss.toLocaleString()}개는 읽지 못해 못 올렸어 · ${why}`:more?'잠깐 새로 열고 이어서 올릴게…':'';
+  return more;
 }
 const auWhy=e=>e?(e.name&&e.name!=='Error'?e.name+': ':'')+(e.message||String(e)):'';
 async function auRead(x){
-  try{return await b64(new Blob([await x.arrayBuffer()]))}
-  catch{return await b64(x)}
+  try{return await b64(x)}
+  catch{return await b64(new Blob([await x.arrayBuffer()]))}
 }
-function autoSoon(ms=8000){clearTimeout(auTm);auTm=setTimeout(autoRun,ms)}
+// 사진을 올리다 앱이 꺼졌으면 저절로 다시 시작하지 않고, 다음에는 더 조금씩 올린다.
+async function auResume(){
+  if(!AU)return;
+  if(AU.busy){AU.busy=false;AU.cont=false;AU.batch=Math.max(5,Math.floor((AU.batch||AU_BATCH)/3));auMsg='';AU.note='지난번에 사진을 올리다 멈췄어. 다시 누르면 더 조금씩 올릴게.';await auSave();autoSoon(5000);return}
+  if(AU.cont){go('bk');setTimeout(()=>autoRun(true),2500);return}
+  autoSoon(5000);
+}
+function autoSoon(ms=8000){clearTimeout(auTm);auTm=setTimeout(()=>autoRun(),ms)}
 async function auConnect(){
   const m=($('auIn')?.value||'').trim().match(/(https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec)#([0-9a-f]{32})/);
   if(!m){auMsg='';alert('연결 코드를 다시 붙여 줘. https://script.google.com 으로 시작하는 한 줄이야.');return}
@@ -527,7 +550,7 @@ function auSection(){
   if(!localOK)return '';
   if(!AU)return `<section><h2>자동 백업</h2><p>드라이브의 '연결 코드' 내용을 복사해 붙이면, 앱을 열 때와 글을 쓴 뒤에 알아서 올려.</p><input type="text" id="auIn" placeholder="연결 코드 붙이기" autocomplete="off" autocapitalize="off" spellcheck="false" style="width:100%;box-sizing:border-box;font-size:16px;padding:10px"><div class="prow"><button class="pb go" id="auGo">연결</button></div></section>`;
   const skip=AU.skip.length;
-  return `<section><h2>자동 백업</h2><p>켜져 있어. 글은 구글 드라이브의 '태그 일기장 자동 백업' 폴더에 연도별로 올라가.</p><p id="auSt">${esc(auLine())}</p><div class="prow"><button class="pb go" id="auNow">지금 올리기</button>${skip?`<button class="pb" id="auOld">예전 사진 ${skip.toLocaleString()}개도 올리기</button>`:''}<button class="pb" id="auOff">끊기</button></div></section>`;
+  return `<section><h2>자동 백업</h2><p>켜져 있어. 글은 구글 드라이브의 '태그 일기장 자동 백업' 폴더에 연도별로 올라가.</p><p id="auSt">${esc(auLine())}</p>${AU.note?`<p class="bad">${esc(AU.note)}</p>`:''}<div class="prow"><button class="pb go" id="auNow">글 지금 올리기</button>${ready&&auLeft().length?`<button class="pb go" id="auPic">사진·영상 ${auLeft().length.toLocaleString()}개 올리기</button>`:''}${skip?`<button class="pb" id="auOld">예전 사진 ${skip.toLocaleString()}개도 올리기</button>`:''}<button class="pb" id="auOff">끊기</button></div></section>`;
 }
 let screen='home',tag='',q='',day='',top=0,shown=PAGE,showSearch=false,cur=null,draft=null,pane='';
 
@@ -786,7 +809,8 @@ document.addEventListener('click',ev=>{
   if(t.closest('#partSave')){savePart();return}
   if(t.closest('#auGo')){auConnect();return}
   if(t.closest('#auNow')){autoRun();return}
-  if(t.closest('#auOld')){AU.skip=[];auSave();render();autoRun();return}
+  if(t.closest('#auOld')){AU.skip=[];AU.note='';auSave();render();autoRun(true);return}
+  if(t.closest('#auPic')){AU.note='';auSave();render();autoRun(true);return}
   const off=t.closest('#auOff');if(off){if(!off.classList.contains('arm')){off.classList.add('arm');off.textContent='정말 끊기';return}AU=null;try{IDB.del('kv','auto')}catch{}render();return}
   const bp=t.closest('[data-part]');if(bp){exportPart(+bp.dataset.part);return}
   if(t.closest('#impB')){$('impIn').click();return}
@@ -902,9 +926,10 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
   try{lastBk=(await IDB.get('kv','lastBk'))||''}catch{}
   try{partDone=new Set((await IDB.get('kv','partDone'))||[])}catch{}
   try{AU=(await IDB.get('kv','auto'))||null}catch{}
-  db=LOCALDB;srvLive=true;dbTried=true;autoSoon(3000);
+  db=LOCALDB;srvLive=true;dbTried=true;
   clearTimeout(localSoon);overlay();ready=true;render();updNet();
   if(outbox.length)flush();
+  auResume();
 })();
 }
 </script>
