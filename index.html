@@ -301,7 +301,7 @@ async function flush(){
     }
     if(localOK){for(const [l,r] of Object.entries(lmap)){if(!outbox.some(o=>o.op==='put'&&[...(o.e.photos||[]),...(o.e.videos||[])].includes(l))){try{await IDB.del('pend',l)}catch{}}}}
   }catch(err){flushErr=String(err&&(err.message||err.code)||err);setTimeout(flush,30000)}
-  finally{flushing=false;inflight=null;overlay();render();if(cur&&!$('view').hidden){const n=all.find(x=>x.id===cur.id);if(n){cur=n;drawView()}}updNet();saveLocal()}
+  finally{flushing=false;inflight=null;autoSoon();overlay();render();if(cur&&!$('view').hidden){const n=all.find(x=>x.id===cur.id);if(n){cur=n;drawView()}}updNet();saveLocal()}
 }
 function updNet(){
   const n=outbox.length,off=navigator.onLine===false,el=$('net');if(!el)return;
@@ -386,6 +386,16 @@ function regroup(list){
     close()}
   return out;
 }
+async function importMedia(files){
+  if(bkBusy)return;bkBusy=true;let n=0,i=0;
+  const key=new Map();for(const e of all)for(const id of [...(e.photos||[]),...(e.videos||[])])key.set(String(id).replace(/[^\w-]/g,''),id);
+  try{for(const f of files){i++;const m=f.name.match(/^\d{4}-\d{2}-\d{2}_([\w-]+?)(?: ?\(\d+\))?\.(jpg|jpeg|mp4|mov)$/i),id=m&&key.get(m[1]);
+      if(id){const st=String(id).startsWith('L:')?'pend':'photos';await IDB.put(st,new Blob([await f.arrayBuffer()],{type:f.type||'image/jpeg'}),id);if(st==='photos')have.add(id);n++}
+      if(i%25===0){bkMsg=`사진 옮기는 중… ${i}/${files.length}`;render();await sleep(0)}}
+    bkMsg=`사진·영상 ${n.toLocaleString()}개를 가져왔어.`+(n<files.length?` 짝이 되는 글이 없는 ${files.length-n}개는 건너뛰었어. 글 파일부터 가져와 줘.`:'')}
+  catch(err){bkMsg='가져오지 못했어: '+(err&&err.message||err)}
+  finally{bkBusy=false;render()}
+}
 async function importFile(file){
   if(bkBusy)return;bkBusy=true;bkMsg='백업 파일 읽는 중…';render();
   try{
@@ -407,7 +417,7 @@ async function importFile(file){
         if(id){const st=String(id).startsWith('L:')?'pend':'photos';if(st==='pend'||!have.has(id)){const b=await zip.get(f);await IDB.put(st,new Blob([b],{type:'image/jpeg'}),id);if(st==='photos')have.add(id);pics++}}
         if(i%25===0){bkMsg=`사진 옮기는 중… ${i}/${ph.length}`;render();await sleep(0)}}}
     srv=regroup([...byId.values()]);srvColors={...((data&&data.tags)||{}),...srvColors};
-    overlay();saveLocal();ready=true;
+    overlay();saveLocal();ready=true;autoSoon();
     bkMsg=`가져왔어 · 새 글 ${added.toLocaleString()}편, 보탠 글 ${merged.toLocaleString()}편, 사진 ${pics.toLocaleString()}장.`;
   }catch(err){bkMsg='가져오지 못했어: '+(err&&err.message||err)}
   finally{bkBusy=false;render()}
@@ -451,6 +461,61 @@ async function savePart(){
   const r=partReady;if(!r)return;
   if(await saveFile(r.name,r.blob,true)){partReady=null;if(!r.miss){partDone.add(r.p);try{await IDB.put('kv',[...partDone],'partDone')}catch{}}render()}
 }
+// 자동 백업: 연결 코드(주소#열쇠)는 이 폰에만 둔다. 앱을 열 때와 글을 고친 뒤에 바뀐 것만 올린다.
+let AU=null,auRun=false,auAgain=false,auTm=0,auMsg='';
+const auSave=async()=>{try{await IDB.put('kv',AU,'auto')}catch{}};
+const auKey=id=>String(id).replace(/[^\w-]/g,'');
+function auHash(s){let h=2166136261;for(let i=0;i<s.length;i++)h=Math.imul(h^s.charCodeAt(i),16777619);return (h>>>0).toString(36)+'.'+s.length}
+function auMedia(){const when=new Map();for(let i=all.length-1;i>=0;i--){const e=all[i];for(const id of [...(e.photos||[]),...(e.videos||[])])if(!when.has(id))when.set(id,{d:e.d.slice(0,10),v:(e.videos||[]).includes(id)})}return [...when]}
+function auLeft(){const done=new Set(AU.media),skip=new Set(AU.skip);return auMedia().filter(([id])=>!done.has(id)&&!skip.has(id))}
+async function auPost(body){
+  const r=await fetch(AU.url,{method:'POST',body:JSON.stringify({key:AU.key,...body}),signal:AbortSignal.timeout?AbortSignal.timeout(180000):undefined});
+  const j=await r.json();if(!j.ok)throw new Error(j.error==='key'?'연결 코드가 맞지 않아':j.error||'창구가 받지 않았어');return j}
+const b64=b=>new Promise((res,rej)=>{const f=new FileReader();f.onload=()=>res(String(f.result).split(',')[1]||'');f.onerror=()=>rej(f.error);f.readAsDataURL(b)});
+function auRefresh(){const el=$('auSt');if(el)el.textContent=auLine()}
+function auLine(){if(!AU)return '';const n=ready?auLeft().length:0;
+  return auMsg||(AU.last?`마지막으로 올린 때 ${AU.last.replace('T',' ')}.`:'아직 올린 적이 없어.')+(n?` 남은 사진·영상 ${n.toLocaleString()}개.`:'')+(AU.big?` 너무 커서 못 올린 영상 ${AU.big}개.`:'')}
+async function autoRun(){
+  if(!AU||!ready||!all.length||navigator.onLine===false)return;
+  if(auRun){auAgain=true;return}auRun=true;
+  try{
+    auMsg='';
+    const years=new Map();for(let i=all.length-1;i>=0;i--){const e=all[i],y=e.d.slice(0,4);if(!years.has(y))years.set(y,[]);years.get(y).push(clean(e))}
+    let sent=0;
+    for(const [y,es] of years){
+      const body=JSON.stringify({entries:es,tags:colors}),h=auHash(body);if(AU.years[y]===h)continue;
+      auMsg=`${y}년 글 올리는 중…`;auRefresh();
+      await auPost({op:'text',name:`글-${y}.json`,count:es.length,data:JSON.stringify({app:'태그 일기장',exportedAt:new Date().toISOString(),count:es.length,tags:colors,entries:es})});
+      AU.years[y]=h;sent++;await auSave()}
+    if(!sent)await auPost({op:'ping'});
+    AU.last=localNow();await auSave();await markBk();
+    const left=auLeft();let i=0;AU.big=0;
+    for(const [id,m] of left){i++;if(!AU)return;
+      let x=null;try{x=await IDB.get(String(id).startsWith('L:')?'pend':'photos',id)}catch{}
+      if(!x)continue;
+      if(x.size>30e6){AU.big++;continue}
+      auMsg=`사진·영상 올리는 중… ${i.toLocaleString()} / ${left.length.toLocaleString()}`;auRefresh();
+      const type=x.type||(m.v?'video/mp4':'image/jpeg'),ext=m.v?(/quicktime/.test(type)?'mov':'mp4'):'jpg';
+      await auPost({op:'media',name:`${m.d}_${auKey(id)}.${ext}`,type,data:await b64(new Blob([await x.arrayBuffer()],{type}))});
+      AU.media.push(id);await auSave()}
+    auMsg='';
+  }catch(err){auMsg='올리지 못했어: '+(err&&err.name==='TypeError'?'연결을 확인해 줘':err&&err.message||err)+' · 앱을 다시 열면 또 해 볼게.'}
+  finally{auRun=false;auRefresh();if(screen==='home'&&ready)render();if(auAgain){auAgain=false;autoSoon()}}
+}
+function autoSoon(ms=8000){clearTimeout(auTm);auTm=setTimeout(autoRun,ms)}
+async function auConnect(){
+  const m=($('auIn')?.value||'').trim().match(/(https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec)#([0-9a-f]{32})/);
+  if(!m){auMsg='';alert('연결 코드를 다시 붙여 줘. https://script.google.com 으로 시작하는 한 줄이야.');return}
+  const prev=AU;AU={url:m[1],key:m[2],years:{},media:[],skip:auMedia().map(([id])=>id),last:'',big:0};
+  try{await auPost({op:'ping'})}catch(err){AU=prev;alert('연결하지 못했어: '+(err&&err.message||err));return}
+  await auSave();render();autoRun();
+}
+function auSection(){
+  if(!localOK)return '';
+  if(!AU)return `<section><h2>자동 백업</h2><p>드라이브의 '연결 코드' 내용을 복사해 붙이면, 앱을 열 때와 글을 쓴 뒤에 알아서 올려.</p><input type="text" id="auIn" placeholder="연결 코드 붙이기" autocomplete="off" autocapitalize="off" spellcheck="false" style="width:100%;box-sizing:border-box;font-size:16px;padding:10px"><div class="prow"><button class="pb go" id="auGo">연결</button></div></section>`;
+  const skip=AU.skip.length;
+  return `<section><h2>자동 백업</h2><p>켜져 있어. 글은 구글 드라이브의 '태그 일기장 자동 백업' 폴더에 연도별로 올라가.</p><p id="auSt">${esc(auLine())}</p><div class="prow"><button class="pb go" id="auNow">지금 올리기</button>${skip?`<button class="pb" id="auOld">예전 사진 ${skip.toLocaleString()}개도 올리기</button>`:''}<button class="pb" id="auOff">끊기</button></div></section>`;
+}
 let screen='home',tag='',q='',day='',top=0,shown=PAGE,showSearch=false,cur=null,draft=null,pane='';
 
 const pad=n=>String(n).padStart(2,'0');
@@ -487,12 +552,13 @@ function renderBk(s){
        `<p>${persisted?'이 폰이 저장 공간을 비울 때도 지우지 말라고 표시해 뒀어.':'폰 저장 공간이 모자라면 지워질 수 있으니 백업을 꼭 챙겨 줘.'}${usage&&usage.usage?` 쓰는 공간 ${fmtMB(usage.usage)}.`:''}</p>`
        :`<p class="bad">${esc(localErr||'이 브라우저는 폰 사본을 둘 수 없어.')}</p>`)+
      (dl.err?`<p class="bad">${esc(dl.err)}</p>`:'')+(localErr&&localOK?`<p class="bad">${esc(localErr)}</p>`:'')+`</section>`+
-   `<section><h2>백업</h2><p>일주일에 한 번 '글 백업'을 눌러 구글 드라이브의 '태그 일기장 백업' 폴더에 둬. 사진은 300장씩 나눠 받아. 옛 사진 묶음은 한 번만 받으면 되고, 그 뒤로 새 사진은 마지막 번호에 담겨.${lastBk?` 마지막 전체 백업 ${esc(lastBk.replace('T',' '))}.`:' 아직 전체 백업을 한 적이 없어.'}</p>`+
+   auSection()+
+   `<section><h2>손으로 백업</h2><p>${AU?'따로 파일을 받아 두고 싶을 때 써.':"일주일에 한 번 '글 백업'을 눌러 구글 드라이브의 '태그 일기장 백업' 폴더에 둬."} 사진은 300장씩 나눠 받아. 옛 사진 묶음은 한 번만 받으면 되고, 그 뒤로 새 사진은 마지막 번호에 담겨.${lastBk?` 마지막 전체 백업 ${esc(lastBk.replace('T',' '))}.`:' 아직 전체 백업을 한 적이 없어.'}</p>`+
      `<div class="prow"><button class="pb go" id="bkJson"${bkBusy?' disabled':''}>글 백업 (.json)</button></div>`+
      (bkMsg?`<p>${esc(bkMsg)}</p>`:'')+(partReady?`<div class="prow"><button class="pb go" id="partSave">저장하기</button></div>`:'')+
      `<div class="prow">${partBtns()}</div></section>`+
    `<section><h2>가져오기</h2><p>예전 claude.ai 판에서 받은 백업 파일(.zip이나 .json, 여러 개 한꺼번에도 돼)을 고르면 이 폰으로 옮겨. 이미 있는 글은 그대로 두고, 빠진 글과 사진만 보태.</p>`+
-     `<div class="prow imp"><button class="pb go" id="impB"${bkBusy?' disabled':''}>백업 파일 가져오기</button></div><input type="file" id="impIn" accept=".zip,.json,application/zip,application/json" multiple hidden></section></div>`;
+     `<div class="prow imp"><button class="pb go" id="impB"${bkBusy?' disabled':''}>백업 파일 가져오기</button></div><input type="file" id="impIn" accept=".zip,.json,.jpg,.jpeg,.mp4,.mov,application/zip,application/json,image/jpeg,video/*" multiple hidden></section></div>`;
 }
 function bkDue(){if(!ready||!all.length)return '';const d=lastBk?Math.floor((Date.now()-new Date(lastBk))/864e5):null;
   if(d!=null&&d<7)return '';return `<div class="bkwarn"><span>${d==null?'아직 백업이 없어.':`백업한 지 ${d}일 지났어.`}</span><button data-go="bk">백업하기</button></div>`}
@@ -705,6 +771,10 @@ document.addEventListener('click',ev=>{
   if(t.closest('#net')){go('bk');return}
   if(t.closest('#bkJson')){saveFile(`태그일기장-글백업-${stamp()}.json`,new Blob([backupJson()]),true);return}
   if(t.closest('#partSave')){savePart();return}
+  if(t.closest('#auGo')){auConnect();return}
+  if(t.closest('#auNow')){autoRun();return}
+  if(t.closest('#auOld')){AU.skip=[];auSave();render();autoRun();return}
+  const off=t.closest('#auOff');if(off){if(!off.classList.contains('arm')){off.classList.add('arm');off.textContent='정말 끊기';return}AU=null;try{IDB.del('kv','auto')}catch{}render();return}
   const bp=t.closest('[data-part]');if(bp){exportPart(+bp.dataset.part);return}
   if(t.closest('#impB')){$('impIn').click();return}
   if(t.closest('#plusB')||t.closest('#qCmp')){openEdit(null);return}
@@ -800,7 +870,7 @@ document.addEventListener('keydown',ev=>{if(ev.target.id==='tpName'&&ev.key==='E
 document.addEventListener('change',ev=>{
   if(ev.target.id==='upP'){const fs=[...ev.target.files];ev.target.value='';upload(fs,'p')}
   if(ev.target.id==='camIn'){const fs=[...ev.target.files];ev.target.value='';camEntry(fs)}
-  if(ev.target.id==='impIn'){const fs=[...ev.target.files];ev.target.value='';(async()=>{for(const f of fs){await importFile(f);if(/^가져오지 못했어/.test(bkMsg))break}})()}
+  if(ev.target.id==='impIn'){const fs=[...ev.target.files];ev.target.value='';const md=fs.filter(f=>/\.(jpe?g|mp4|mov)$/i.test(f.name));(async()=>{for(const f of fs.filter(f=>!md.includes(f))){await importFile(f);if(/^가져오지 못했어/.test(bkMsg))return}if(md.length)await importMedia(md)})()}
   if(ev.target.id==='upV'){const fs=[...ev.target.files];ev.target.value='';upload(fs,'v')}
 });
 render();
@@ -808,6 +878,8 @@ render();
 
 try{navigator.connection?.addEventListener?.('change',()=>{onlineSince=navigator.onLine===false?Infinity:Date.now()})}catch{}
 setInterval(()=>{if(outbox.length&&!flushing)flush()},30000);
+addEventListener('online',()=>autoSoon(3000));
+document.addEventListener('visibilitychange',()=>autoSoon(document.visibilityState==='hidden'?0:3000));
 (async()=>{
   await loadLocal();
   let localSoon=null;
@@ -816,7 +888,8 @@ setInterval(()=>{if(outbox.length&&!flushing)flush()},30000);
   storeInfo().then(()=>{if(!persisted)navigator.storage?.persist?.().then(v=>{persisted=v}).catch(()=>{})});
   try{lastBk=(await IDB.get('kv','lastBk'))||''}catch{}
   try{partDone=new Set((await IDB.get('kv','partDone'))||[])}catch{}
-  db=LOCALDB;srvLive=true;dbTried=true;
+  try{AU=(await IDB.get('kv','auto'))||null}catch{}
+  db=LOCALDB;srvLive=true;dbTried=true;autoSoon(3000);
   clearTimeout(localSoon);overlay();ready=true;render();updNet();
   if(outbox.length)flush();
 })();
