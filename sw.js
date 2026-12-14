@@ -1,11 +1,11 @@
 // 앱 화면을 폰에 담아 두고, 인터넷이 없어도 담아 둔 것으로 연다.
 // 앱을 고치면 VERSION을 올린다. 새 판은 연결될 때 받아 두었다가 다음에 열 때 쓴다.
-const VERSION='tagdiary-v6';
+const VERSION='tagdiary-v8';
 const CORE=['./','index.html','manifest.json','icon-180.png','icon-192.png','icon-512.png'];
 self.addEventListener('install',e=>{e.waitUntil(caches.open(VERSION).then(c=>c.addAll(CORE.map(u=>new Request(u,{cache:'reload'})))).then(()=>self.skipWaiting()))});
 self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k!==VERSION).map(k=>caches.delete(k)))).then(()=>self.clients.claim()))});
 self.addEventListener('fetch',e=>{
-  const r=e.request;if(r.method!=='GET')return;
+  const r=e.request;if(r.method!=='GET'||!r.url.startsWith('http'))return;
   const u=new URL(r.url);
   if(r.mode==='navigate'){
     e.respondWith(caches.open(VERSION).then(async c=>{const hit=await c.match('index.html');
