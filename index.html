@@ -471,7 +471,7 @@ function auLeft(){const done=new Set(AU.media),skip=new Set(AU.skip);return auMe
 async function auPost(body){
   const r=await fetch(AU.url,{method:'POST',body:JSON.stringify({key:AU.key,...body}),signal:AbortSignal.timeout?AbortSignal.timeout(180000):undefined});
   const j=await r.json();if(!j.ok)throw new Error(j.error==='key'?'연결 코드가 맞지 않아':j.error||'창구가 받지 않았어');return j}
-const b64=b=>new Promise((res,rej)=>{const f=new FileReader();f.onload=()=>res(String(f.result).split(',')[1]||'');f.onerror=()=>rej(f.error);f.readAsDataURL(b)});
+const b64=b=>new Promise((res,rej)=>{const f=new FileReader();f.onload=()=>res(String(f.result).split(',')[1]||'');f.onerror=()=>rej(f.error||new Error('파일을 못 읽었어'));f.readAsDataURL(b)});
 function auRefresh(){const el=$('auSt');if(el)el.textContent=auLine()}
 function auLine(){if(!AU)return '';const n=ready?auLeft().length:0;
   return auMsg||(AU.last?`마지막으로 올린 때 ${AU.last.replace('T',' ')}.`:'아직 올린 적이 없어.')+(n?` 남은 사진·영상 ${n.toLocaleString()}개.`:'')+(AU.big?` 너무 커서 못 올린 영상 ${AU.big}개.`:'')}
@@ -489,18 +489,31 @@ async function autoRun(){
       AU.years[y]=h;sent++;await auSave()}
     if(!sent)await auPost({op:'ping'});
     AU.last=localNow();await auSave();await markBk();
-    const left=auLeft();let i=0;AU.big=0;
+    const left=auLeft();let i=0,miss=0,why='',wl=null;AU.big=0;
+    if(left.length)try{wl=await navigator.wakeLock?.request('screen')}catch{}
+    try{
     for(const [id,m] of left){i++;if(!AU)return;
-      let x=null;try{x=await IDB.get(String(id).startsWith('L:')?'pend':'photos',id)}catch{}
-      if(!x)continue;
-      if(x.size>30e6){AU.big++;continue}
-      auMsg=`사진·영상 올리는 중… ${i.toLocaleString()} / ${left.length.toLocaleString()}`;auRefresh();
-      const type=x.type||(m.v?'video/mp4':'image/jpeg'),ext=m.v?(/quicktime/.test(type)?'mov':'mp4'):'jpg';
-      await auPost({op:'media',name:`${m.d}_${auKey(id)}.${ext}`,type,data:await b64(new Blob([await x.arrayBuffer()],{type}))});
+      auMsg=`사진·영상 올리는 중… ${i.toLocaleString()} / ${left.length.toLocaleString()}`+(miss?` (못 읽은 것 ${miss}개)`:'');auRefresh();
+      let x=null,data='',type='';
+      try{x=await IDB.get(String(id).startsWith('L:')?'pend':'photos',id);
+        if(!x)throw new Error('이 폰에 파일이 없어');
+        if(x.size>30e6){AU.big++;continue}
+        type=x.type||(m.v?'video/mp4':'image/jpeg');data=await auRead(x);
+        if(!data)throw new Error('빈 파일이야')}
+      catch(err){miss++;why=auWhy(err);if(miss>=20&&miss===i)throw new Error('사진을 읽지 못해 · '+why);continue}
+      const ext=m.v?(/quicktime/.test(type)?'mov':'mp4'):'jpg',body={op:'media',name:`${m.d}_${auKey(id)}.${ext}`,type,data};
+      try{try{await auPost(body)}catch{await sleep(3000);await auPost(body)}}
+      catch(err){throw new Error(`${i}번째를 보내다 막혔어 (${Math.round(x.size/1024)}KB) · ${auWhy(err)}`)}
       AU.media.push(id);await auSave()}
-    auMsg='';
-  }catch(err){auMsg='올리지 못했어: '+(err&&err.name==='TypeError'?'연결을 확인해 줘':err&&err.message||err)+' · 앱을 다시 열면 또 해 볼게.'}
+    }finally{try{await wl?.release()}catch{}}
+    auMsg=miss?`${miss.toLocaleString()}개는 읽지 못해 못 올렸어 · ${why}`:'';
+  }catch(err){auMsg='올리지 못했어: '+auWhy(err)+' · 앱을 다시 열면 또 해 볼게.'}
   finally{auRun=false;auRefresh();if(screen==='home'&&ready)render();if(auAgain){auAgain=false;autoSoon()}}
+}
+const auWhy=e=>e?(e.name&&e.name!=='Error'?e.name+': ':'')+(e.message||String(e)):'';
+async function auRead(x){
+  try{return await b64(new Blob([await x.arrayBuffer()]))}
+  catch{return await b64(x)}
 }
 function autoSoon(ms=8000){clearTimeout(auTm);auTm=setTimeout(autoRun,ms)}
 async function auConnect(){
@@ -879,7 +892,7 @@ render();
 try{navigator.connection?.addEventListener?.('change',()=>{onlineSince=navigator.onLine===false?Infinity:Date.now()})}catch{}
 setInterval(()=>{if(outbox.length&&!flushing)flush()},30000);
 addEventListener('online',()=>autoSoon(3000));
-document.addEventListener('visibilitychange',()=>autoSoon(document.visibilityState==='hidden'?0:3000));
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')autoSoon(3000)});
 (async()=>{
   await loadLocal();
   let localSoon=null;
