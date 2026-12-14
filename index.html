@@ -414,8 +414,9 @@ async function importFile(file){
     if(zip){const key=new Map();for(const e of byId.values())for(const id of [...(e.photos||[]),...(e.videos||[])])key.set(String(id).replace(/[^\w-]/g,''),id);
       const ph=zip.files.filter(f=>f.name.startsWith('photos/'));let i=0;
       for(const f of ph){i++;const m=f.name.match(/^photos\/[^_]*_(.+)\.[a-z0-9]+$/i);const id=m&&key.get(m[1]);
-        if(id){const st=String(id).startsWith('L:')?'pend':'photos';if(st==='pend'||!have.has(id)){const b=await zip.get(f);await IDB.put(st,new Blob([b],{type:'image/jpeg'}),id);if(st==='photos')have.add(id);pics++}}
+        if(id){const st=String(id).startsWith('L:')?'pend':'photos';const b=await zip.get(f),bytes=await b.arrayBuffer();await IDB.put(st,new Blob([bytes],{type:'image/jpeg'}),id);if(st==='photos')have.add(id);urls.delete(id);pics++}
         if(i%25===0){bkMsg=`사진 옮기는 중… ${i}/${ph.length}`;render();await sleep(0)}}}
+    if(pics&&AU){AU.bad=[];await auSave()}
     srv=regroup([...byId.values()]);srvColors={...((data&&data.tags)||{}),...srvColors};
     overlay();saveLocal();ready=true;autoSoon();
     bkMsg=`가져왔어 · 새 글 ${added.toLocaleString()}편, 보탠 글 ${merged.toLocaleString()}편, 사진 ${pics.toLocaleString()}장.`;
@@ -552,6 +553,15 @@ function auSection(){
   const skip=AU.skip.length;
   return `<section><h2>자동 백업</h2><p>켜져 있어. 글은 구글 드라이브의 '태그 일기장 자동 백업' 폴더에 연도별로 올라가.</p><p id="auSt">${esc(auLine())}</p>${AU.note?`<p class="bad">${esc(AU.note)}</p>`:''}<div class="prow"><button class="pb go" id="auNow">글 지금 올리기</button>${ready&&auLeft().length?`<button class="pb go" id="auPic">사진·영상 ${auLeft().length.toLocaleString()}개 올리기</button>`:''}${skip?`<button class="pb" id="auOld">예전 사진 ${skip.toLocaleString()}개도 올리기</button>`:''}<button class="pb" id="auOff">끊기</button></div></section>`;
 }
+let ckMsg='';
+async function checkPhotos(){
+  const ids=[...photoIds()];if(!ids.length){ckMsg='사진이 없어.';render();return}
+  const step=Math.max(1,Math.floor(ids.length/10)),pick=ids.filter((_,i)=>i%step===0).slice(0,10);let ok=0,bad=0,why='';
+  for(let i=0;i<pick.length;i++){ckMsg=`읽어 보는 중… ${i+1}/${pick.length}`+(bad?` (못 읽음 ${bad})`:'');render();await sleep(30);
+    try{const x=await IDB.get('photos',pick[i]);if(!x)throw new Error('파일이 없어');const n=(await x.arrayBuffer()).byteLength;if(!n)throw new Error('빈 파일');ok++}
+    catch(e){bad++;why=(e&&e.name||'')+' '+(e&&e.message||e)}}
+  ckMsg=bad?`${pick.length}장 가운데 ${bad}장을 읽지 못했어 (${why.trim()}). 받아 둔 사진 zip을 다시 가져와 줘.`:`${pick.length}장 모두 잘 읽혀.`;render();
+}
 let screen='home',tag='',q='',day='',top=0,shown=PAGE,showSearch=false,cur=null,draft=null,pane='';
 
 const pad=n=>String(n).padStart(2,'0');
@@ -587,6 +597,7 @@ function renderBk(s){
      (localOK?`<p>글 ${all.length.toLocaleString()}편 · 사진 ${got.toLocaleString()} / ${pids.size.toLocaleString()}장이 이 폰에 있어. 기록은 모두 이 폰 안에만 있고, 인터넷이 없어도 그대로 돌아.</p>`+
        `<p>${persisted?'이 폰이 저장 공간을 비울 때도 지우지 말라고 표시해 뒀어.':'폰 저장 공간이 모자라면 지워질 수 있으니 백업을 꼭 챙겨 줘.'}${usage&&usage.usage?` 쓰는 공간 ${fmtMB(usage.usage)}.`:''}</p>`
        :`<p class="bad">${esc(localErr||'이 브라우저는 폰 사본을 둘 수 없어.')}</p>`)+
+     `<div class="prow"><button class="pb" id="ckB">사진 열 장 읽어 보기</button></div>`+(ckMsg?`<p>${esc(ckMsg)}</p>`:'')+
      (dl.err?`<p class="bad">${esc(dl.err)}</p>`:'')+(localErr&&localOK?`<p class="bad">${esc(localErr)}</p>`:'')+`</section>`+
    auSection()+
    `<section><h2>손으로 백업</h2><p>${AU?'따로 파일을 받아 두고 싶을 때 써.':"일주일에 한 번 '글 백업'을 눌러 구글 드라이브의 '태그 일기장 백업' 폴더에 둬."} 사진은 300장씩 나눠 받아. 옛 사진 묶음은 한 번만 받으면 되고, 그 뒤로 새 사진은 마지막 번호에 담겨.${lastBk?` 마지막 전체 백업 ${esc(lastBk.replace('T',' '))}.`:' 아직 전체 백업을 한 적이 없어.'}</p>`+
@@ -814,6 +825,7 @@ document.addEventListener('click',ev=>{
   const off=t.closest('#auOff');if(off){if(!off.classList.contains('arm')){off.classList.add('arm');off.textContent='정말 끊기';return}AU=null;try{IDB.del('kv','auto')}catch{}render();return}
   const bp=t.closest('[data-part]');if(bp){exportPart(+bp.dataset.part);return}
   if(t.closest('#impB')){$('impIn').click();return}
+  if(t.closest('#ckB')){checkPhotos();return}
   if(t.closest('#plusB')||t.closest('#qCmp')){openEdit(null);return}
   if(t.closest('#qHan')){const n=nextHan();if(n){openEdit(n);draft.id=null;$('eErr').textContent='지난번 본문을 그대로 가져왔어. 더하거나 고칠 게 있으면 고치고 Save.'}return}
   if(t.closest('#qPoem')){const n=nextPoem();if(n){openEdit(n);draft.id=null;$('eErr').textContent='새 시를 더하려면 외움 위에 ‘이름, 제목 첫 번째’ 줄을 써. 다음 번부터 맨 위로 올라가.'}return}
