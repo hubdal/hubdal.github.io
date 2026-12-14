@@ -420,29 +420,36 @@ async function saveFile(name,data,full){
   try{
     if(navigator.canShare&&navigator.canShare({files:[f]})){
       await navigator.share({files:[f],title:name});
-      bkMsg='넘겼어: '+name+(full?' · 구글 드라이브의 \'태그 일기장 백업\' 폴더에 두면 돼.':'');if(full)await markBk();render();return}
-  }catch(err){if(err&&err.name==='AbortError'){bkMsg='백업을 넘기지 않고 닫았어.';render();return}}
+      bkMsg='넘겼어: '+name+(full?' · 구글 드라이브의 \'태그 일기장 백업\' 폴더에 두면 돼.':'');if(full)await markBk();render();return true}
+  }catch(err){if(err&&err.name==='AbortError'){bkMsg='백업을 넘기지 않고 닫았어.';render();return false}}
   try{const u=URL.createObjectURL(f),a=document.createElement('a');a.href=u;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),60000);
-    bkMsg='내려받기를 넘겼어: '+name;if(full)await markBk()}
+    bkMsg='내려받기를 넘겼어: '+name;if(full)await markBk();render();return true}
   catch(err){bkMsg='파일을 넘기지 못했어: '+(err&&err.message||err)}
-  render();
+  render();return false;
 }
-async function exportZip(){
-  if(bkBusy)return;bkBusy=true;bkMsg='백업 파일 만드는 중…';render();
+// 사진은 300장씩 나눠 묶는다. 묶은 뒤 '저장' 단추를 눌러야 공유 화면이 뜬다.
+const PART=300;let partDone=new Set(),partReady=null;
+function photoList(){const when=new Map();for(let i=all.length-1;i>=0;i--){const e=all[i];for(const id of e.photos||[])if(!when.has(id))when.set(id,e.d.slice(0,10))}return [...when]}
+function partBtns(){const n=Math.ceil(photoList().length/PART);let h='';for(let i=0;i<n;i++)h+=`<button class="pb${partDone.has(i)?'':' go'}" data-part="${i}"${bkBusy?' disabled':''}>사진 ${i+1}/${n}${partDone.has(i)?' ✓':''}</button>`;return h}
+async function exportPart(p){
+  if(bkBusy)return;bkBusy=true;partReady=null;bkMsg=`${p+1}번 묶음 준비 중…`;render();
   try{
-    const when=new Map();for(const e of all)for(const id of e.photos||[])when.set(id,e.d.slice(0,10));
+    const list=photoList(),n=Math.ceil(list.length/PART),part=list.slice(p*PART,(p+1)*PART);
     const files=[{name:'backup.json',blob:new Blob([backupJson()])}];let miss=0,i=0;
-    for(const [id,d] of when){i++;let b=null;
-      if(String(id).startsWith('L:')){try{b=await IDB.get('pend',id)}catch{}}
-      else{if(have.has(id)){try{b=await IDB.get('photos',id)}catch{}}
-}
+    for(const [id,d] of part){i++;let b=null;
+      try{const x=await IDB.get(String(id).startsWith('L:')?'pend':'photos',id);if(x)b=new Blob([await x.arrayBuffer()],{type:x.type||'image/jpeg'})}catch{}
       if(b)files.push({name:`photos/${d}_${String(id).replace(/[^\w-]/g,'')}.jpg`,blob:b});else miss++;
-      if(i%25===0){bkMsg=`사진 모으는 중… ${i}/${when.size}`;render();await sleep(0)}}
-    const z=await makeZip(files,(k,n)=>{bkMsg=`백업 파일 묶는 중… ${k}/${n}`;render()});
-    bkMsg='';await saveFile(`태그일기장-전체백업-${stamp()}.zip`,z,true);
-    if(miss)bkMsg+=` (사진 ${miss}장은 이 폰에 없어 빠졌어)`;
-  }catch(err){bkMsg='백업 파일을 만들지 못했어: '+(err&&err.message||err)}
+      if(i%25===0){bkMsg=`${p+1}번 묶음: 사진 모으는 중… ${i}/${part.length}`;render();await sleep(0)}}
+    if(files.length===1)throw new Error('이 폰에 이 묶음의 사진이 없어');
+    const z=await makeZip(files,(k,m)=>{bkMsg=`${p+1}번 묶음: 묶는 중… ${k}/${m}`;render()});
+    partReady={p,miss,name:`태그일기장-사진-${pad(p+1)}of${pad(n)}.zip`,blob:z};
+    bkMsg=`${p+1}번 묶음이 준비됐어. '저장하기'를 눌러 줘.`+(miss?` (사진 ${miss}장은 이 폰에 없어 빠졌어)`:'');
+  }catch(err){bkMsg=`${p+1}번 묶음을 만들지 못했어: `+(err&&(err.name+' '+err.message)||err)}
   finally{bkBusy=false;render()}
+}
+async function savePart(){
+  const r=partReady;if(!r)return;
+  if(await saveFile(r.name,r.blob,true)){partReady=null;if(!r.miss){partDone.add(r.p);try{await IDB.put('kv',[...partDone],'partDone')}catch{}}render()}
 }
 let screen='home',tag='',q='',day='',top=0,shown=PAGE,showSearch=false,cur=null,draft=null,pane='';
 
@@ -480,14 +487,15 @@ function renderBk(s){
        `<p>${persisted?'이 폰이 저장 공간을 비울 때도 지우지 말라고 표시해 뒀어.':'폰 저장 공간이 모자라면 지워질 수 있으니 백업을 꼭 챙겨 줘.'}${usage&&usage.usage?` 쓰는 공간 ${fmtMB(usage.usage)}.`:''}</p>`
        :`<p class="bad">${esc(localErr||'이 브라우저는 폰 사본을 둘 수 없어.')}</p>`)+
      (dl.err?`<p class="bad">${esc(dl.err)}</p>`:'')+(localErr&&localOK?`<p class="bad">${esc(localErr)}</p>`:'')+`</section>`+
-   `<section><h2>백업</h2><p>일주일에 한 번 '사진까지'를 누르고, 뜨는 공유 화면에서 Drive를 골라 '태그 일기장 백업' 폴더에 두면 돼.${lastBk?` 마지막 전체 백업 ${esc(lastBk.replace('T',' '))}.`:' 아직 전체 백업을 한 적이 없어.'}</p>`+
-     `<div class="prow"><button class="pb go" id="bkJson"${bkBusy?' disabled':''}>글 백업 (.json)</button><button class="pb go" id="bkZip"${bkBusy?' disabled':''}>사진까지 (.zip)</button></div>`+
-     (bkMsg?`<p>${esc(bkMsg)}</p>`:'')+`</section>`+
-   `<section><h2>가져오기</h2><p>예전 claude.ai 판에서 받은 백업 파일(.zip이나 .json)을 고르면 이 폰으로 옮겨. 이미 있는 글은 그대로 두고, 빠진 글과 사진만 보태.</p>`+
-     `<div class="prow imp"><button class="pb go" id="impB"${bkBusy?' disabled':''}>백업 파일 가져오기</button></div><input type="file" id="impIn" accept=".zip,.json,application/zip,application/json" hidden></section></div>`;
+   `<section><h2>백업</h2><p>일주일에 한 번 '글 백업'을 눌러 구글 드라이브의 '태그 일기장 백업' 폴더에 둬. 사진은 300장씩 나눠 받아. 옛 사진 묶음은 한 번만 받으면 되고, 그 뒤로 새 사진은 마지막 번호에 담겨.${lastBk?` 마지막 전체 백업 ${esc(lastBk.replace('T',' '))}.`:' 아직 전체 백업을 한 적이 없어.'}</p>`+
+     `<div class="prow"><button class="pb go" id="bkJson"${bkBusy?' disabled':''}>글 백업 (.json)</button></div>`+
+     (bkMsg?`<p>${esc(bkMsg)}</p>`:'')+(partReady?`<div class="prow"><button class="pb go" id="partSave">저장하기</button></div>`:'')+
+     `<div class="prow">${partBtns()}</div></section>`+
+   `<section><h2>가져오기</h2><p>예전 claude.ai 판에서 받은 백업 파일(.zip이나 .json, 여러 개 한꺼번에도 돼)을 고르면 이 폰으로 옮겨. 이미 있는 글은 그대로 두고, 빠진 글과 사진만 보태.</p>`+
+     `<div class="prow imp"><button class="pb go" id="impB"${bkBusy?' disabled':''}>백업 파일 가져오기</button></div><input type="file" id="impIn" accept=".zip,.json,application/zip,application/json" multiple hidden></section></div>`;
 }
 function bkDue(){if(!ready||!all.length)return '';const d=lastBk?Math.floor((Date.now()-new Date(lastBk))/864e5):null;
-  if(d!=null&&d<7)return '';return `<div class="bkwarn"><span>${d==null?'아직 전체 백업이 없어.':`전체 백업한 지 ${d}일 지났어.`}</span><button data-go="bk">백업하기</button></div>`}
+  if(d!=null&&d<7)return '';return `<div class="bkwarn"><span>${d==null?'아직 백업이 없어.':`백업한 지 ${d}일 지났어.`}</span><button data-go="bk">백업하기</button></div>`}
 function renderMain(){
   nav();
   const s=$('scr');
@@ -695,8 +703,9 @@ document.addEventListener('click',ev=>{
   if(swJust){swJust=false;return}
   const g=t.closest('[data-go]');if(g&&!t.closest('.sheet')){go(g.dataset.go);return}
   if(t.closest('#net')){go('bk');return}
-  if(t.closest('#bkJson')){saveFile(`태그일기장-글백업-${stamp()}.json`,new Blob([backupJson()]));return}
-  if(t.closest('#bkZip')){exportZip();return}
+  if(t.closest('#bkJson')){saveFile(`태그일기장-글백업-${stamp()}.json`,new Blob([backupJson()]),true);return}
+  if(t.closest('#partSave')){savePart();return}
+  const bp=t.closest('[data-part]');if(bp){exportPart(+bp.dataset.part);return}
   if(t.closest('#impB')){$('impIn').click();return}
   if(t.closest('#plusB')||t.closest('#qCmp')){openEdit(null);return}
   if(t.closest('#qHan')){const n=nextHan();if(n){openEdit(n);draft.id=null;$('eErr').textContent='지난번 본문을 그대로 가져왔어. 더하거나 고칠 게 있으면 고치고 Save.'}return}
@@ -791,7 +800,7 @@ document.addEventListener('keydown',ev=>{if(ev.target.id==='tpName'&&ev.key==='E
 document.addEventListener('change',ev=>{
   if(ev.target.id==='upP'){const fs=[...ev.target.files];ev.target.value='';upload(fs,'p')}
   if(ev.target.id==='camIn'){const fs=[...ev.target.files];ev.target.value='';camEntry(fs)}
-  if(ev.target.id==='impIn'){const f=ev.target.files[0];ev.target.value='';if(f)importFile(f)}
+  if(ev.target.id==='impIn'){const fs=[...ev.target.files];ev.target.value='';(async()=>{for(const f of fs){await importFile(f);if(/^가져오지 못했어/.test(bkMsg))break}})()}
   if(ev.target.id==='upV'){const fs=[...ev.target.files];ev.target.value='';upload(fs,'v')}
 });
 render();
@@ -806,6 +815,7 @@ setInterval(()=>{if(outbox.length&&!flushing)flush()},30000);
   if(srv.size||outbox.length){overlay();localSoon=setTimeout(()=>{if(!ready){ready=true;render()}},1500)}
   storeInfo().then(()=>{if(!persisted)navigator.storage?.persist?.().then(v=>{persisted=v}).catch(()=>{})});
   try{lastBk=(await IDB.get('kv','lastBk'))||''}catch{}
+  try{partDone=new Set((await IDB.get('kv','partDone'))||[])}catch{}
   db=LOCALDB;srvLive=true;dbTried=true;
   clearTimeout(localSoon);overlay();ready=true;render();updNet();
   if(outbox.length)flush();
