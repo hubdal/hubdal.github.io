@@ -8,17 +8,17 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="태그 일기장">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<meta name="theme-color" content="#f5f6f8">
+<meta name="theme-color" content="#f3f5f7">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@200;300;400;600&family=Noto+Sans+KR:wght@300;400;500&display=optional" rel="stylesheet">
 <style>
 /* VOICE everyday, private; a faithful stand-in for the old iPhone journal app
    IDEA the original Tag Journal: menu home, cyan month bands, thin giant day numbers, coloured tag labels
    PICTURE the timeline itself
-   COLOUR grey-white ground #f5f6f8, cyan #0fa7d9, slate pills #2c3240; night #111316
+   COLOUR grey-white ground #f3f5f7, cyan #0fa7d9, slate pills #2c3240; night #111316
    TYPE system/Inter light for numerals + Noto Sans KR
    LAYOUT one phone column, max 720px, fixed nav bar on top and tool bar at bottom */
-:root{color-scheme:light dark;--bg:light-dark(#f5f6f8,#111316);--card:light-dark(#fafafb,#17191d);--ink:light-dark(#1b1d22,#eceef1);--mute:light-dark(#8a8d93,#8f939a);--line:light-dark(#d9dade,#2b2e34);--cy:light-dark(#0fa7d9,#28b4e3);--band:light-dark(#0fa7d9,#0b7fa6);--pill:light-dark(#2c3240,#3a4152);--ico:light-dark(#c3c5c9,#4a4e56)}
+:root{color-scheme:light dark;--bg:light-dark(#f3f5f7,#0f1316);--card:light-dark(#ffffff,#171d22);--ink:light-dark(#16222e,#e9eef2);--mute:light-dark(#6f7c89,#8a96a1);--line:light-dark(#e2e7eb,#262f37);--cy:light-dark(#0b8db9,#3cc0ea);--band:light-dark(#0b86b0,#0d6f92);--pill:light-dark(#2c3a48,#3a4652);--ico:light-dark(#c3cad0,#48535c)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 html,body{margin:0;height:100%}
@@ -48,8 +48,6 @@ button{background:none;border:0;padding:0;cursor:pointer}
 .quick{display:flex;justify-content:space-around;padding:40px 8px 44px;border-bottom:1px solid var(--line)}
 .quick button{color:var(--cy);width:64px;height:56px;display:grid;place-items:center}
 .quick svg{width:46px;height:46px}
-.quick .qp{display:flex;align-items:baseline;justify-content:center;gap:1px;border:2px solid var(--cy);border-radius:8px;width:52px;height:46px;align-self:center}
-.qp b{font:500 22px/1 "Noto Sans KR",sans-serif}.qp small{font:600 14px/1 "Inter",sans-serif}
 .menu{background:var(--card);border-bottom:1px solid var(--line)}
 .mi{width:100%;display:grid;grid-template-columns:52px minmax(0,1fr) auto 20px;align-items:center;gap:14px;padding:0 16px 0 max(16px,env(safe-area-inset-left,0px));height:66px;text-align:left}
 .mi+.mi .tx,.mi+.mi .ct,.mi+.mi .ch{border-top:0}
@@ -190,6 +188,49 @@ button{background:none;border:0;padding:0;cursor:pointer}
 .bkwarn span{flex:1}.bkwarn button{flex:none;height:38px;padding:0 12px;border-radius:9px;background:#d9822b;color:#fff}
 .bk .imp{margin-top:6px}
 img.nopic{background:var(--line)}
+
+/* refine: 조용한 바탕, 얇고 큰 날짜 하나를 주인공으로 */
+body.home>.nav{display:none}
+body.home .scr{padding-top:env(safe-area-inset-top,0px)}
+.today{display:flex;align-items:flex-end;gap:14px;padding:44px 24px 26px}
+.today .n{font:200 108px/.8 "Inter",-apple-system,sans-serif;letter-spacing:-.05em;color:var(--cy);font-variant-numeric:tabular-nums}
+.today .m{display:grid;font:300 15px/1.5 "Noto Sans KR",sans-serif;color:var(--mute);padding-bottom:1px}
+.today .m b{font-weight:500;font-size:21px;color:var(--ink)}
+.quick{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;padding:0 16px 22px;border:0}
+.quick .qp{height:48px;border-radius:14px;color:var(--cy);font-weight:500}.qp small{font:600 14px/1 "Inter",sans-serif}
+.quick button{width:auto;height:58px;display:flex;align-items:center;justify-content:center;gap:9px;border-radius:16px;font:500 17px/1 "Noto Sans KR",sans-serif;background:var(--card);border:1px solid var(--line);color:var(--ink)}
+.quick svg{width:26px;height:26px;stroke-width:2.6}
+.quick svg{color:var(--cy)}
+.menu{margin:0 16px;background:var(--card);border:1px solid var(--line);border-radius:20px;overflow:hidden}
+.mi{grid-template-columns:40px minmax(0,1fr) auto;height:68px;padding:0 20px 0 16px}
+.mi+.mi{border-top:1px solid var(--line)}
+.mi .ic{width:40px;height:40px;border-radius:12px;color:var(--c);background:color-mix(in srgb,var(--c) 13%,transparent)}
+.mi .ic svg{width:23px;height:23px}
+.ic-tl{--c:light-dark(#d9486a,#ff8aa0)}.ic-gal{--c:light-dark(#1d8a5a,#5fd39a)}.ic-tags{--c:light-dark(#b07a10,#f0bd54)}.ic-bk{--c:light-dark(#5257b5,#9ca2f5)}
+.mi .tx{font:400 18px/1 "Inter","Noto Sans KR",sans-serif}
+.mi .ct{background:none;padding:0;color:var(--mute);font:300 18px/1 "Inter",sans-serif}
+.nav{border-bottom-color:transparent}
+.nb svg{width:25px;height:25px}
+.foot .lbl{font-size:16px}
+.band{font-size:20px;font-weight:400;padding-top:11px;padding-bottom:11px}
+.ent{padding-top:16px}
+.day .n{font-size:52px}
+.day .w,.day .t{font-size:13px;color:var(--mute);opacity:1}
+.txt .tt{font-weight:500;font-size:17px}
+.txt .ex{font-size:16px;line-height:1.6}
+.foot2{padding-top:10px;padding-bottom:14px}
+.lbs{gap:5px}
+.lb{border-radius:999px;font-size:12.5px;padding:2px 10px}
+.ics svg:not(.on):not(.onb){display:none}
+.tgrow{grid-template-columns:30px minmax(0,1fr) auto 22px;padding-top:15px;padding-bottom:15px}
+.dot{width:22px;height:22px;border:0}
+.dot i{width:16px;height:16px}
+.tgrow.sel .dot{box-shadow:0 0 0 2px var(--cy)}
+.tgrow .nm{font-size:18px}
+.tgrow .pl{background:none;color:var(--mute);font:300 17px/1 "Inter",sans-serif;padding:0}
+.cb{border:0;background:color-mix(in srgb,var(--cy) 13%,transparent)}
+.nowb{box-shadow:0 4px 14px rgba(8,60,90,.22)}
+button:focus-visible{outline:2px solid var(--cy);outline-offset:2px}
 </style>
 </head><body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
@@ -609,6 +650,7 @@ const nz=v=>String(v||'').normalize('NFC').toLowerCase();
 function filtered(){const k=nz(q.trim());return all.filter(e=>(!tag||(e.tags||[]).includes(tag))&&(!k||nz([e.t,e.b,e.loc,(e.tags||[]).join(' '),(e.notes||[]).map(n=>n&&n.txt||'').join(' ')].join('\n')).includes(k)))}
 
 function nav(){
+  document.body.classList.toggle('home',screen==='home');
   const back=`<button class="nb" data-go="home" aria-label="뒤로">${icon('i-back')}</button>`;
   const plus=`<button class="nb" id="plusB" aria-label="새 글">${icon('i-plus')}</button>`;
   let mid='<span class="sp"></span>';
@@ -647,13 +689,18 @@ function renderMain(){
   if(screen==='bk'){renderBk(s);return}
   if(screen==='home'){
     const ph=all.reduce((n,e)=>n+(e.photos||[]).length,0);
-    const row=(go,bg,ic,tx,ct)=>`<button class="mi" data-go="${go}"><span class="ic" style="background:${bg}">${ic}</span><span class="tx">${tx}</span>${ct==null?'<span></span>':`<span class="ct">${ct}</span>`}<span class="ch">›</span></button>`;
-    s.innerHTML=`<div class="quick"><button id="qCam" aria-label="사진으로 쓰기">${icon('i-cam')}</button><button id="qCmp" aria-label="글쓰기">${icon('i-cmp')}</button><button id="qPoem" class="qp" aria-label="시 공부 다음 회"><b>시</b><small>+1</small></button><button id="qHan" class="qp" aria-label="한시 공부 다음 회"><b>한</b><small>+1</small></button></div><div class="menu">`+
-      row('tl','linear-gradient(135deg,#f2445a,#ff8a4c)','<svg viewBox="0 0 28 28" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round"><path d="M5 11a10 10 0 113 9"/><path d="M4 5v6h6"/><path d="M14 8v6h5"/></svg>','Timeline',ready?all.length:'…')+'<div class="row-line"></div>'+
-      row('gal','linear-gradient(135deg,#0d8f4a,#35c46a)','<svg viewBox="0 0 28 28" fill="#fff"><path d="M3 5h22v18H3zm2 2v14h18V7zm2 12l5-6 3 4 2-2 4 4z"/><circle cx="9" cy="11" r="2"/></svg>','Gallery',ready?ph:'…')+'<div class="row-line"></div>'+
-      row('tags','linear-gradient(135deg,#43c459,#b5d62c)','<svg viewBox="0 0 28 28" fill="#fff"><path d="M13 2h12v12L13 26 2 15z"/><circle cx="20" cy="8" r="2.2" fill="#6ccb45"/></svg>','Tags',ready?counts().length:'…')+'<div class="row-line"></div>'+
-      row('bk','linear-gradient(135deg,#3f3f86,#6a7bd9)','<svg viewBox="0 0 28 28" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4v13"/><path d="M8 12l6 6 6-6"/><path d="M5 20v3h18v-3"/></svg>','백업',null)+
-      `</div>`+bkDue();
+    const row=(go,ic,tx,ct)=>`<button class="mi" data-go="${go}"><span class="ic ic-${go}"><svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ic}</svg></span><span class="tx">${tx}</span><span class="ct">${ct==null?'':ct.toLocaleString()}</span></button>`;
+    const now=P(localNow());
+    s.innerHTML=`<header class="today"><span class="n">${now.d}</span><span class="m"><b>${'일월화수목금토'[now.w]}요일</b>${now.y}년 ${now.m}월</span></header>`+
+      `<div class="quick"><button id="qCmp">${icon('i-cmp')}<span>글쓰기</span></button><button id="qCam">${icon('i-cam')}<span>사진</span></button>`+
+      (ready&&nextPoem()?`<button id="qPoem" class="qp" aria-label="시 공부 다음 회">시 <small>+1</small></button>`:'')+
+      (ready&&nextHan()?`<button id="qHan" class="qp" aria-label="한시 공부 다음 회">한시 <small>+1</small></button>`:'')+
+      `</div><nav class="menu">`+
+      row('tl','<path d="M5 10a10 10 0 11-1 6"/><path d="M4 5v6h6"/><path d="M14 9v6l4 2"/>','Timeline',ready?all.length:'…')+
+      row('gal','<rect x="3" y="5" width="22" height="18" rx="3"/><circle cx="10" cy="11" r="2"/><path d="M4 21l7-7 5 5 3-3 6 6"/>','Gallery',ready?ph:'…')+
+      row('tags','<path d="M14 3h11v11L13 26 2 15z"/><circle cx="20" cy="8" r="1.6"/>','Tags',ready?counts().length:'…')+
+      row('bk','<path d="M14 4v13"/><path d="M8 12l6 6 6-6"/><path d="M5 20v3h18v-3"/>','백업',null)+
+      `</nav>`+bkDue();
     return;
   }
   if(screen==='tags'){
