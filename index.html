@@ -150,7 +150,7 @@ button{background:none;border:0;padding:0;cursor:pointer}
 .lbox .prow{justify-content:center;padding-top:10px}
 .dt{display:flex;align-items:center;gap:6px;color:var(--cy)}
 .dt svg{width:24px;height:24px}
-.dt input{height:40px;border:1px solid var(--line);border-radius:8px;padding:0 6px;background:var(--card);font-size:14px;width:178px;max-width:46vw}
+.dt input{height:40px;border:1px solid var(--line);border-radius:8px;padding:0 6px;background:var(--card);font-size:15px;width:210px;max-width:58vw}
 .tbar .del{color:#d93636;padding:0 8px;height:40px;border-radius:8px;width:auto;font-size:16px}
 .tpb{max-width:720px;margin:0 auto;padding-top:calc(56px + env(safe-area-inset-top,0px));padding-bottom:40px}
 .tgrow{grid-template-columns:62px minmax(0,1fr) auto 22px}
@@ -860,7 +860,7 @@ function nextHan(){
   return {id:null,d:localNow(),t:m[1]+(+m[2]+1),b:src.b||'',tags:['한시 공부'],photos:[]};
 }
 function openEdit(e,withPhoto){
-  draft=e?{...e}:{id:null,d:localNow(),t:'',b:'',tags:tag?[tag]:[],photos:[]};
+  draft=e?{...e}:{id:null,d:(day&&day<localNow().slice(0,10)?day+localNow().slice(10,16):localNow()),t:'',b:'',tags:tag?[tag]:[],photos:[]};
   draft.text=toText(draft);draft._prev=false;draft._photo=!!withPhoto;drawEdit(true);$('edit').hidden=false;
 }
 function drawEdit(first){
@@ -879,6 +879,8 @@ async function save(){
   try{
     const wasNew=!draft.id,ph=draft._photo;
     await enqueue({op:'put',e});
+    const ed=e.d.slice(0,10);
+    if(ed<localNow().slice(0,10)){day=ed;screen='tl';const list=filtered();let i=list.findIndex(x=>x.d.slice(0,10)<=ed);if(i<0)i=list.length-1;top=Math.max(0,i-30);shown=i+PAGE;render()}
     $('edit').hidden=true;draft=null;
     cur=clean(e);vpane='';busy='';lbox=-1;drawView();$('view').hidden=false;
     if(wasNew&&ph)setTimeout(()=>$('upP')?.click(),60);
