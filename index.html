@@ -230,6 +230,11 @@ body.home .scr{padding-top:env(safe-area-inset-top,0px)}
 .tgrow .pl{background:none;color:var(--mute);font:300 17px/1 "Inter",sans-serif;padding:0}
 .cb{border:0;background:color-mix(in srgb,var(--cy) 13%,transparent)}
 .nowb{box-shadow:0 4px 14px rgba(8,60,90,.22)}
+/* 사진 있는 글은 오른쪽 끝에 작은 사진 */
+.ent.hp{grid-template-columns:84px minmax(0,1fr) 76px}
+.th{grid-column:3;grid-row:1/span 2;width:76px;height:76px;margin-top:3px;border-radius:10px;object-fit:cover;display:block;background:var(--line)}
+.th:not([src]){visibility:hidden}
+@media(max-width:420px){.ent.hp{grid-template-columns:70px minmax(0,1fr) 72px}.th{width:72px;height:72px}}
 button:focus-visible{outline:2px solid var(--cy);outline-offset:2px}
 </style>
 </head><body>
@@ -379,7 +384,22 @@ function updNet(){
 const urls=new Map();
 const io=('IntersectionObserver' in window)?new IntersectionObserver(es=>{for(const x of es)if(x.isIntersecting){io.unobserve(x.target);fill(x.target)}},{rootMargin:'900px'}):null;
 function hydrate(root){if(!root)return;root.querySelectorAll('[data-pid]:not([src])').forEach(el=>io&&el.tagName==='IMG'?io.observe(el):fill(el))}
-async function fill(el){const id=el.dataset.pid;let u=urls.get(id);
+// 목록의 작은 사진: 한 장씩 줄여서 쓴다(큰 사진을 줄마다 펼치면 폰 메모리가 모자란다)
+const thumbs=new Map();let thQ=Promise.resolve();
+async function mkThumb(id){
+  const st=id.startsWith('L:')?'pend':have.has(id)?'photos':'';if(!localOK||!st)return '';
+  const b=await IDB.get(st,id);if(!b)return '';
+  const u=URL.createObjectURL(b),im=new Image();
+  try{await new Promise((res,rej)=>{im.onload=res;im.onerror=()=>rej(new Error('그림으로 안 열려'));im.src=u});
+    const S=228,w=im.naturalWidth,h=im.naturalHeight,m=Math.min(w,h),c=document.createElement('canvas');c.width=c.height=S;
+    c.getContext('2d').drawImage(im,(w-m)/2,(h-m)/2,m,m,0,0,S,S);
+    const t=await new Promise(res=>c.toBlob(res,'image/jpeg',.8));c.width=c.height=0;return t?URL.createObjectURL(t):''}
+  finally{im.src='';URL.revokeObjectURL(u)}
+}
+function fillTh(el){thQ=thQ.then(async()=>{if(!el.isConnected)return;const id=el.dataset.pid;let u=thumbs.get(id);
+  if(!u){try{u=await mkThumb(id)}catch{u=''}if(u)thumbs.set(id,u)}
+  if(u)el.src=u;else{const a=el.closest('.ent');if(a)a.classList.remove('hp');el.remove()}}).catch(()=>{})}
+async function fill(el){if(el.classList.contains('th'))return fillTh(el);const id=el.dataset.pid;let u=urls.get(id);
   if(!u&&localOK){try{const st=id.startsWith('L:')?'pend':have.has(id)?'photos':'';if(st){const b=await IDB.get(st,id);if(b){u=URL.createObjectURL(b);urls.set(id,u);if(urls.size>200){const [old,ou]=urls.entries().next().value;urls.delete(old);URL.revokeObjectURL(ou)}}}}catch{}}
   if(u)el.src=u;else{el.removeAttribute('data-pid');el.classList.add('nopic')}}
 async function addMedia(f,kind){
@@ -725,8 +745,9 @@ function renderMain(){
     const p=P(e.d),mk=e.d.slice(0,7);
     if(mk!==lastM){lastM=mk;h+=`<div class="band">${MON[p.m-1]} ${p.y}</div>`}
     if(!marked&&e.d.slice(0,10)<=day){marked=true;const dp=P(day+'T00:00');h+=`<div class="here" id="here">${dp.y}년 ${dp.m}월 ${dp.d}일${e.d.slice(0,10)===day?'':' · 이날 글은 없어 가까운 앞날부터'}</div>`}
-    h+=`<div class="sww"><button class="swdel l" data-del="${esc(e.id)}">Delete</button><button class="swdel r" data-del="${esc(e.id)}">Delete</button><article class="ent${day&&e.d.startsWith(day)?' hit':''}" data-id="${esc(e.id)}"><div class="day"><div class="n">${p.d}</div><div class="w">${WD[p.w]}</div><div class="t">${p.tm}</div></div><div class="txt">`+
+    h+=`<div class="sww"><button class="swdel l" data-del="${esc(e.id)}">Delete</button><button class="swdel r" data-del="${esc(e.id)}">Delete</button><article class="ent${day&&e.d.startsWith(day)?' hit':''}${(e.photos||[]).length?' hp':''}" data-id="${esc(e.id)}"><div class="day"><div class="n">${p.d}</div><div class="w">${WD[p.w]}</div><div class="t">${p.tm}</div></div><div class="txt">`+
       (e.t?`<h3 class="tt">${esc(e.t)}</h3>`:'')+(e.b&&e.b.trim()?`<div class="ex">${esc(e.b.trim().replace(/\n\s*\n+/g,'\n'))}</div>`:'')+`</div>`+
+      ((e.photos||[]).length?`<img class="th" alt="" data-pid="${esc(e.photos[0])}"${thumbs.has(e.photos[0])?` src="${thumbs.get(e.photos[0])}"`:''}>`:'')+
       `<div class="foot2"><div class="lbs">${(e.tags||[]).map(lbl).join('')}</div><div class="ics">${icon('i-note',(e.notes||[]).length||e.kind==='note'?'onb':'')}${icon('i-pin',e.loc?'onb':'')}${icon('i-pho',(e.photos||[]).length||(e.ip||[]).length?'on':'')}${icon('i-vid',(e.videos||[]).length?'onb':'')}</div></div></article></div>`;
   }
   if(list.length>shown)h+=`<button class="more" id="more">더 보기 (${list.length-shown}편 남음)</button>`;
